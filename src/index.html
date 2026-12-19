@@ -526,6 +526,10 @@
     <div id="sp-grid"></div>
     <div id="sp-status" class="sp-foot"></div>
     <input id="sp-file" type="file" multiple hidden />
+    <!-- Inside the dialog: a modal dialog covers everything outside it. -->
+    <div id="sp-menu" class="menu" hidden>
+      <div data-act="edit">Open in image editor</div><div data-act="download">Download…</div><div data-act="replace">Replace…</div><hr /><div data-act="remove">Remove from skin</div>
+    </div>
   </dialog>
   <dialog id="meta">
     <form method="dialog">
@@ -570,6 +574,7 @@
         menuEl.style.top = Math.min(y, innerHeight - menuEl.offsetHeight) + "px";
         const close = (e) => {
           if (e.type === "keydown" && e.key !== "Escape") return;
+          if (e.type === "keydown") e.preventDefault(); // only the menu, not the dialog around it
           menuEl.hidden = true;
           removeEventListener("mousedown", close, true);
           removeEventListener("keydown", close, true);
@@ -1041,6 +1046,7 @@
     const ICON = {
       edit: '<svg viewBox="0 0 24 24"><path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>',
       replace: '<svg viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>',
+      download: '<svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>',
       del: '<svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
       restore: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
     };
@@ -1085,7 +1091,8 @@
           btn("restore", "Keep this file", () => spUnstage(f.name));
         } else {
           btn("edit", "Open in your image editor — saves there show up here", () => spEdit(f));
-          btn("replace", "Replace with a file…", () => { spPick = f.name; spFile.multiple = false; spFile.click(); });
+          btn("download", "Download this file…", () => spDownload(f));
+          btn("replace", "Replace with a file…", () => spReplace(f));
           btn("del", st && !f.hash ? "Don't add this file" : "Remove from skin", () => spRemove(f), "del");
         }
         tile.addEventListener("dragover", (e) => {
@@ -1102,6 +1109,15 @@
           if (e.dataTransfer.files[0]) spStageFile(f.name, e.dataTransfer.files[0]);
         });
         tile.addEventListener("dblclick", () => spEdit(f));
+        tile.addEventListener("contextmenu", async (e) => {
+          e.preventDefault();
+          if (st && st.data === null) return; // marked for removal: only "Keep this file"
+          const act = await contextMenu(e.clientX, e.clientY, $("sp-menu"));
+          if (act === "edit") spEdit(f);
+          else if (act === "download") spDownload(f);
+          else if (act === "replace") spReplace(f);
+          else if (act === "remove") spRemove(f);
+        });
         tile.append(thumb, name, info, acts);
         spGrid.append(tile);
       }
@@ -1154,6 +1170,23 @@
         const r = await call("openExternal", spSkin.id, f.name, f.hash, st && st.data ? st.data : null);
         spWatch.set(lc(f.name), { name: f.name, path: r.path, mtime: r.mtime });
         spStatus(`Opened ${f.name} — save it in your editor and it updates here.`);
+      } catch (e) {
+        spStatus(errMsg(e), "error");
+      }
+    }
+
+    function spReplace(f) {
+      spPick = f.name;
+      spFile.multiple = false;
+      spFile.click();
+    }
+
+    // Saves a copy to a place you pick; with unsaved changes, the new version.
+    async function spDownload(f) {
+      const st = spStaged.get(lc(f.name));
+      try {
+        const path = await call("downloadFile", f.name, f.hash, st && st.data ? st.data : null);
+        if (path) spStatus(`Downloaded ${f.name} to ${path}`, "ok");
       } catch (e) {
         spStatus(errMsg(e), "error");
       }
@@ -1222,6 +1255,9 @@
       spGrid.classList.remove("drop");
       for (const file of e.dataTransfer.files) spStageFile(file.name, file);
     });
+    // The webview's own menu offers to save the app's page or reload it (losing
+    // unsaved changes), so it's only kept for text fields (copy / paste).
+    addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
     // Dropping a file anywhere else must not navigate the webview away.
     addEventListener("dragover", (e) => e.preventDefault());
     addEventListener("drop", (e) => e.preventDefault());
