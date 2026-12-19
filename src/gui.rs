@@ -4,7 +4,7 @@
 
 use crate::collections::{self, Beatmap, Change};
 use crate::realm::Edit;
-use crate::{blob_path, config_dir, open_collections, open_db, resolve_db, write_collections, write_edits, write_files};
+use crate::{blob_path, config_dir, duplicate_skin, open_collections, open_db, resolve_db, write_collections, write_edits, write_files};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -156,6 +156,11 @@ fn handle(cmd: &str, args: &Value, window: &Window) -> Result<Value, String> {
             let (done, backup) = write_edits(&db(), &[(id.clone(), Edit::Delete)])?;
             let (_, name) = done.into_iter().next().ok_or(format!("No skin with ID {id}"))?;
             Ok(json!({"name": name, "backup": backup}))
+        }
+        // args: id, name and creator for the copy.
+        "duplicate" => {
+            let (id, backup) = duplicate_skin(&db(), str_arg(args, 0)?, str_arg(args, 1)?, str_arg(args, 2)?)?;
+            Ok(json!({"id": id, "backup": backup}))
         }
         // ---- sprite editor ----
         "files" => {

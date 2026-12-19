@@ -415,6 +415,37 @@ impl Db {
             .collect()
     }
 
+    /// Adds a copy of skin `id` as a new skin `new_id`, in one transaction. The
+    /// copy points at the same stored blobs; editing either skin repoints only
+    /// that skin's entries, so they stay independent.
+    ///
+    /// `hash` must be unique and non-empty. lazer matches imports against it (a
+    /// shared one makes re-importing the original find the copy) and names the
+    /// temp folder of its external editor after it (a blank one means the temp
+    /// folder itself, which lazer empties first).
+    pub fn duplicate(&self, id: &str, new_id: &str, name: &str, creator: &str, hash: &str) -> Result<(), String> {
+        let r = self.realm.0;
+        let k = self.file_keys()?;
+        let hash_prop = prop_key(r, self.class, "Skin", "Hash")?;
+        let src = self.find(id)?;
+        self.realm.write(|| {
+            let new = handle(unsafe { realm_object_create_with_primary_key(r, self.class, uuid_value(new_id)?) })?;
+            let set = |o: &Handle, prop, v| check(unsafe { realm_set_value(o.0, prop, v, false) });
+            set(&new, self.name, string_value(name))?;
+            set(&new, self.creator, string_value(creator))?;
+            set(&new, hash_prop, string_value(hash))?;
+            set(&new, self.instantiation, string_value(&self.get_string(&src, self.instantiation)?))?;
+            let from = handle(unsafe { realm_get_list(src.0, k.files) })?;
+            let to = handle(unsafe { realm_get_list(new.0, k.files) })?;
+            for (i, (usage, filename, _)) in self.usages(&from, &k)?.iter().enumerate() {
+                let u = handle(unsafe { realm_list_insert_embedded(to.0, i) })?;
+                set(&u, k.filename, string_value(filename))?;
+                set(&u, k.file, self.get(usage, k.file)?)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Applies all edits (keyed by skin id) in one transaction.
     /// Returns (id, old name) for each skin that was changed.
     pub fn apply(&self, edits: &[(String, Edit)]) -> Result<Vec<(String, String)>, String> {
@@ -458,6 +489,15 @@ impl Db {
 pub(crate) fn uuid_string(b: &[u8; 16]) -> String {
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+pub(crate) fn uuid_value(id: &str) -> Result<Value, String> {
+    let hex: String = id.chars().filter(|c| *c != '-').collect();
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("Not a valid ID: {id}"));
+    }
+    let b: [u8; 16] = std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap());
+    Ok(Value { data: unsafe { std::mem::transmute::<[u8; 16], [u64; 2]>(b) }, ty: TYPE_UUID })
 }
 
 /// "osu.Game.Skinning.LegacySkin, osu.Game" -> "LegacySkin"

@@ -513,7 +513,7 @@
     </div>
     <div id="am-status" class="sp-foot"></div>
   </dialog>
-  <div id="menu" hidden><div data-act="rename">Rename</div><div data-act="meta">Edit metadata…</div><div data-act="sprites">Edit sprites…</div><hr /><div data-act="delete">Delete</div></div>
+  <div id="menu" hidden><div data-act="rename">Rename</div><div data-act="meta">Edit metadata…</div><div data-act="sprites">Edit sprites…</div><div data-act="duplicate">Duplicate</div><hr /><div data-act="delete">Delete</div></div>
   <dialog id="sprites">
     <div class="sp-head">
       <h2 id="sp-title"></h2>
@@ -559,6 +559,7 @@
       getFolder: () => call("getFolder"),
       chooseFolder: () => call("chooseFolder"),
       delete: (id) => call("delete", id),
+      duplicate: (id, name, creator) => call("duplicate", id, name, creator),
     };
 
     // Right-click menu; resolves with "rename" / "delete", or null when dismissed.
@@ -673,6 +674,8 @@
             editMetadata(s);
           } else if (action === "sprites") {
             openSprites(s);
+          } else if (action === "duplicate") {
+            await duplicateSkin(s);
           } else if (action === "delete") {
             await deleteSkin(s);
           }
@@ -946,6 +949,30 @@
         input.value = "";
         renderTags();
       });
+    }
+
+    // Written right away, like delete. The copy takes the name and creator as
+    // shown, so unsaved edits carry over to it while the original stays unsaved.
+    async function duplicateSkin(skin) {
+      if (editing) return;
+      const taken = new Set(allSkins.flatMap((s) => [s.name, s.saved]));
+      const base = `${skin.name} (copy)`;
+      let name = base;
+      for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
+      editing = true;
+      setStatus(`Duplicating "${skin.name}"…`);
+      try {
+        const res = await window.skins.duplicate(skin.id, name, skin.creator);
+        allSkins.splice(allSkins.indexOf(skin) + 1, 0, { ...skin, id: res.id, name, saved: name, savedCreator: skin.creator });
+        editing = false;
+        select(res.id);
+        render();
+        listEl.querySelector(".row.selected")?.scrollIntoView({ block: "nearest" });
+        setStatus(`Created "${name}". F2 renames it.  (backup: ${res.backup})`, "ok");
+      } catch (e) {
+        setStatus(errMsg(e), "error");
+      }
+      editing = false;
     }
 
     async function deleteSkin(skin) {
