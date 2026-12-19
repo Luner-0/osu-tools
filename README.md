@@ -23,7 +23,7 @@ built into the binaries.
 The window lists all your skins. Renaming works like Windows Explorer:
 double-click a name (or select it and press **F2**), then **Enter** to accept
 or **Esc** to cancel. **Right-click** opens a menu with *Rename*, *Edit
-metadata…* and *Delete* (also the **Del** key). Deleting asks first and only marks the skin as
+metadata…*, *Edit sprites…*, *Duplicate* and *Delete* (also the **Del** key). Deleting asks first and only marks the skin as
 deleted; osu! removes it for good on its next start. The box at the top
 filters the list.
 
@@ -35,6 +35,10 @@ filters the list.
   double-click) opens the file in your default image editor; each time you
   save it there, the change shows up in the grid. **Save** (**Ctrl+S**) writes
   it all to osu! in one go, after a backup.
+- **Duplicate:** right-click → *Duplicate* makes a copy named "… (copy)" and
+  selects it. It's written to osu! right away (after a backup), takes no extra
+  disk space, and is independent: editing or deleting one skin doesn't touch
+  the other.
 - **Save / undo:** renames are only written to osu! when you press **Save**
   (**Ctrl+S**), all at once with a single backup. Unsaved skins are shown
   in pink. **Undo** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) step through
@@ -125,11 +129,12 @@ osu-tools list
 Shows all skins with their IDs. Every command accepts `--db <path>` (the
 `client.realm` file or the folder containing it) to use a different database.
 
-### Edit or delete a single skin
+### Edit, copy or delete a single skin
 
 ```
 osu-tools set --id <guid> --name "New name"
 osu-tools set --id <guid> --creator "New creator"
+osu-tools duplicate --id <guid> --name "My version"   # --name is optional
 osu-tools delete --id <guid>
 ```
 

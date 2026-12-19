@@ -203,6 +203,17 @@ pub fn write_collections(db_path: &Path, changes: &[Change]) -> Result<(usize, P
     Ok((db.apply(changes)?, backup))
 }
 
+/// Backup, then add a copy of a skin. Returns the new skin's ID.
+pub fn duplicate_skin(db_path: &Path, id: &str, name: &str, creator: &str) -> Result<(String, PathBuf), String> {
+    use sha2::{Digest, Sha256};
+    let db = open_db(db_path)?;
+    let backup = make_backup(db_path)?;
+    let new_id = new_uuid(id);
+    let hash: String = Sha256::digest(&new_id).iter().map(|b| format!("{b:02x}")).collect();
+    db.duplicate(id, &new_id, name, creator, &hash)?;
+    Ok((new_id, backup))
+}
+
 // ---- lazer's file store: <osu>/files/a/ab/abcdef… named by SHA-256 ----
 
 pub fn blob_path(db: &Path, hash: &str) -> Option<PathBuf> {
@@ -239,6 +250,7 @@ pub fn write_files(db_path: &Path, id: &str, changes: Vec<(String, Option<Vec<u8
 const USAGE: &str = "osu-tools — run without arguments for the GUI. Commands:
   list                                    show all skins
   set --id <guid> [--name <text>] [--creator <text>]  edit a single skin
+  duplicate --id <guid> [--name <text>]   copy a skin (default name: \"<old name> (copy)\")
   delete --id <guid>                      delete a single skin (soft delete)
   export [file]                           write GUID<TAB>name list (default names.tsv)
   apply [file] [--dry-run]                apply edited names.tsv
@@ -296,6 +308,19 @@ fn cli(argv: Vec<String>) -> Result<(), String> {
                 return Err("Usage: set --id <guid> [--name <text>] [--creator <text>]".into());
             };
             vec![(id, Edit::Update { name, creator })]
+        }
+        Some("duplicate") => {
+            let Some(id) = id else { return Err("Usage: duplicate --id <guid> [--name <text>]".into()) };
+            let skins = open_db(&db_path)?.skins()?;
+            let src = skins.iter().find(|s| s.id.eq_ignore_ascii_case(&id)).ok_or(format!("No skin with ID {id}"))?;
+            let name = name.unwrap_or_else(|| copy_name(&src.name, &skins));
+            if dry {
+                println!("  \"{}\"  copy ->  \"{name}\"\n\nDry run: NOT applied.", src.name);
+                return Ok(());
+            }
+            let (new_id, backup) = duplicate_skin(&db_path, &src.id, &name, creator.as_deref().unwrap_or(&src.creator))?;
+            println!("Backup: {}\n  \"{}\"  copied to  {new_id}  \"{name}\"", backup.display(), src.name);
+            return Ok(());
         }
         Some("delete") => {
             let Some(id) = id else { return Err("Usage: delete --id <guid>".into()) };
@@ -449,6 +474,16 @@ fn plan(skins: &[realm::Skin], new_name: impl Fn(&realm::Skin) -> Option<String>
         .collect()
 }
 
+/// "X (copy)", then "X (copy) (2)", … (the GUI names copies the same way).
+fn copy_name(name: &str, skins: &[realm::Skin]) -> String {
+    let base = format!("{name} (copy)");
+    let taken = |n: &str| skins.iter().any(|s| s.name == n);
+    if !taken(&base) {
+        return base;
+    }
+    (2..).map(|i| format!("{base} ({i})")).find(|n| !taken(n)).unwrap()
+}
+
 fn rename(name: String) -> Edit {
     Edit::Update { name: Some(name), creator: None }
 }
@@ -523,6 +558,48 @@ fn sprite_edit_roundtrip() {
     assert!(after.contains(&("zz-new.png".into(), h(b"added"))));
     Db::open(&db_path).unwrap().set_files(&id, &[("zz-new.png".into(), None)]).unwrap();
     assert_eq!(Db::open(&db_path).unwrap().files(&id).unwrap().len(), before.len());
+}
+
+#[test]
+fn duplicate_is_independent() {
+    let dir = env::temp_dir().join(format!("osr-dup-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("test.realm");
+    collections::tests::make_test_realm(&path);
+    let id = collections::tests::TEST_SKIN;
+    let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+    let copy = new_uuid(id);
+
+    let db = Db::open(&path).unwrap();
+    db.set_files(id, &[("skin.ini".into(), Some(a.clone())), ("taiko/hit0.png".into(), Some(b.clone()))]).unwrap();
+    let original = db.files(id).unwrap();
+    assert_eq!(original.len(), 2);
+    db.duplicate(id, &copy, "Copy", "Me", "unique").unwrap();
+    drop(db);
+
+    let db = Db::open(&path).unwrap();
+    let skins = db.skins().unwrap();
+    assert_eq!(skins.len(), 3);
+    let s = skins.iter().find(|s| s.id == copy).unwrap();
+    assert_eq!((s.name.as_str(), s.creator.as_str(), s.ty.as_str()), ("Copy", "Me", "LegacySkin"));
+    assert_eq!(db.files(&copy).unwrap(), original);
+
+    // Editing or deleting one leaves the other alone.
+    db.set_files(&copy, &[("skin.ini".into(), Some(c.clone())), ("taiko/hit0.png".into(), None)]).unwrap();
+    assert_eq!(db.files(id).unwrap(), original);
+    assert_eq!(db.files(&copy).unwrap(), [("skin.ini".to_string(), c)]);
+    db.apply(&[(id.into(), Edit::Delete)]).unwrap();
+    assert_eq!(db.files(&copy).unwrap().len(), 1);
+
+    // Unknown source or an ID that's already taken changes nothing.
+    assert!(db.duplicate(&new_uuid("x"), &new_uuid("y"), "n", "", "h").is_err());
+    assert!(db.duplicate(&copy, &copy, "n", "", "h").is_err());
+    let skins = db.skins().unwrap();
+    assert_eq!(skins.len(), 2);
+    assert_eq!(copy_name("Whitecat", &skins), "Whitecat (copy)");
+    drop(db);
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

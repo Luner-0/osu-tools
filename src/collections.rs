@@ -94,15 +94,6 @@ fn all_objects(realm: Ptr, class: u32, query: &str) -> Result<Vec<Handle>, Strin
 }
 
 /// "0a1b…" (with or without dashes) → UUID value, bytes in storage order (the reverse of `uuid_string`).
-pub(crate) fn uuid_value(id: &str) -> Result<Value, String> {
-    let hex: String = id.chars().filter(|c| *c != '-').collect();
-    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("Not a collection ID: {id}"));
-    }
-    let b: [u8; 16] = std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap());
-    Ok(Value { data: unsafe { std::mem::transmute::<[u8; 16], [u64; 2]>(b) }, ty: TYPE_UUID })
-}
-
 fn now_timestamp() -> Value {
     let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     Value { data: [d.as_secs(), d.subsec_nanos() as u64], ty: TYPE_TIMESTAMP }
@@ -460,7 +451,9 @@ pub(crate) mod tests {
     const PK: i32 = 2;
     const NULLABLE: i32 = 1;
 
-    /// Creates `path` with the parts of lazer's schema this module reads.
+    pub(crate) const TEST_SKIN: &str = "20000000-0000-4000-8000-000000000001";
+
+    /// Creates `path` with the parts of lazer's schema this app uses.
     pub(crate) fn make_test_realm(path: &Path) {
         let classes: Vec<(&str, &str, i32, Vec<P>)> = vec![
             ("BeatmapCollection", "ID", 0, vec![P("ID", UUID, 0, "", PK), P("Name", STR, 0, "", 0), P("BeatmapMD5Hashes", STR, LIST, "", 0), P("LastModified", TS, 0, "", 0)]),
@@ -473,6 +466,12 @@ pub(crate) mod tests {
             ("Ruleset", "ShortName", 0, vec![P("ShortName", STR, 0, "", PK)]),
             ("BeatmapMetadata", "", 0, vec![P("Title", STR, 0, "", 0), P("Artist", STR, 0, "", 0), P("Tags", STR, 0, "", 0), P("Author", OBJ, 0, "RealmUser", NULLABLE)]),
             ("RealmUser", "", 1, vec![P("Username", STR, 0, "", 0)]),
+            ("Skin", "ID", 0, vec![
+                P("ID", UUID, 0, "", PK), P("Name", STR, 0, "", 0), P("Creator", STR, 0, "", 0), P("InstantiationInfo", STR, 0, "", 0),
+                P("Hash", STR, 0, "", 0), P("Protected", BOOL, 0, "", 0), P("DeletePending", BOOL, 0, "", 0), P("Files", OBJ, LIST, "RealmNamedFileUsage", 0),
+            ]),
+            ("RealmNamedFileUsage", "", 1, vec![P("Filename", STR, 0, "", 0), P("File", OBJ, 0, "File", NULLABLE)]),
+            ("File", "Hash", 0, vec![P("Hash", STR, 0, "", PK)]),
         ];
         let mut keep: Vec<CString> = Vec::new();
         let mut c = |s: &str| {
@@ -531,6 +530,14 @@ pub(crate) mod tests {
                 set_val(meta.0, pk(meta_c, "BeatmapMetadata", "Artist"), string_value("Camellia"));
                 let author = handle(unsafe { realm_set_embedded(meta.0, pk(meta_c, "BeatmapMetadata", "Author")) })?;
                 set_val(author.0, pk(ck("RealmUser"), "RealmUser", "Username"), string_value("Someone"));
+                let skin_c = ck("Skin");
+                for (id, name, creator) in [(TEST_SKIN, "-DT Reenix", "Reenix"), ("20000000-0000-4000-8000-000000000002", "Whitecat", "cyperdark")] {
+                    let s = handle(unsafe { realm_object_create_with_primary_key(r, skin_c, uuid_value(id)?) })?;
+                    set_val(s.0, pk(skin_c, "Skin", "Name"), string_value(name));
+                    set_val(s.0, pk(skin_c, "Skin", "Creator"), string_value(creator));
+                    set_val(s.0, pk(skin_c, "Skin", "InstantiationInfo"), string_value("osu.Game.Skinning.LegacySkin, osu.Game"));
+                    set_val(s.0, pk(skin_c, "Skin", "Hash"), string_value(&"ab".repeat(32)));
+                }
                 for (deleted, maps) in [(false, vec![("Extra", "aa", 6.2), ("Hard", "bb", 4.1)]), (true, vec![("Gone", "cc", 1.0)])] {
                     let set = handle(unsafe { realm_object_create_with_primary_key(r, set_c, uuid()) })?;
                     set_val(set.0, pk(set_c, "BeatmapSet", "OnlineID"), int(42));
