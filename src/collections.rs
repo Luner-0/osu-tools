@@ -566,6 +566,10 @@ pub(crate) mod tests {
     fn write_fixture() {
         let path = std::path::PathBuf::from(std::env::var("OSR_FIXTURE").expect("set OSR_FIXTURE"));
         make_test_realm(&path);
+        let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQOvMOK2IYWhIATHp3AfrznCYAAAAASUVORK5CYII=").unwrap();
+        let hash = crate::store_blob(&path, &png).unwrap();
+        let files = ["cursor.png", "cursortrail.png", "taiko/hit0.png"].map(|n| (n.to_string(), Some(hash.clone())));
+        Db::open(&path).unwrap().set_files(TEST_SKIN, &files).unwrap();
         let h = |s: &str| s.repeat(16);
         Collections::open(&path)
             .unwrap()

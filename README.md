@@ -33,7 +33,8 @@ filters the list.
   file in the skin as a thumbnail grid. Drop an image onto a sprite to replace
   it, drop files on the grid (or *Add files…*) to add them, ✕ to remove. ✎ (or
   double-click) opens the file in your default image editor; each time you
-  save it there, the change shows up in the grid. **Save** (**Ctrl+S**) writes
+  save it there, the change shows up in the grid. ⤓ (or right-click →
+  *Download…*) saves a copy of the file wherever you like. **Save** (**Ctrl+S**) writes
   it all to osu! in one go, after a backup.
 - **Duplicate:** right-click → *Duplicate* makes a copy named "… (copy)" and
   selects it. It's written to osu! right away (after a backup), takes no extra

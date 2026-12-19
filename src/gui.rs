@@ -189,19 +189,24 @@ fn handle(cmd: &str, args: &Value, window: &Window) -> Result<Value, String> {
             if name.split(['/', '\\']).any(|p| p.is_empty() || p == "..") {
                 return Err(format!("Can't open \"{name}\" outside the edit folder"));
             }
-            let bytes = match args[3].as_str() {
-                Some(b64) => b64_decode(b64)?,
-                None => {
-                    let src = blob_path(&db(), str_arg(args, 2)?).ok_or("bad hash")?;
-                    fs::read(&src).map_err(|e| format!("Reading {}: {e}", src.display()))?
-                }
-            };
+            let bytes = skin_file_bytes(&db(), str_arg(args, 2)?, args[3].as_str())?;
             // Rebuild skin subfolders ("taiko/x.png") with native separators for explorer.
             let path = name.split(['/', '\\']).fold(edit_dir().join(str_arg(args, 0)?), |p, part| p.join(part));
             fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
             fs::write(&path, bytes).map_err(|e| e.to_string())?;
             open_in_default_app(&path)?;
             Ok(json!({"path": path, "mtime": mtime_ms(&path)}))
+        }
+        // args: filename, hash, staged base64 or null → saved path, or null when cancelled.
+        "downloadFile" => {
+            let bytes = skin_file_bytes(&db(), str_arg(args, 1)?, args[2].as_str())?;
+            let name = download_name(str_arg(args, 0)?);
+            let ext = name.rsplit_once('.').map_or("*", |(_, e)| e);
+            let Some(path) = save_dialog(window, "Download file", &name, (&format!("{} file", ext.to_uppercase()), &[ext])) else {
+                return Ok(Value::Null);
+            };
+            fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(json!(path))
         }
         // args: path, last mtime. Returns {mtime, data} once the file has
         // changed and sat still for a moment (editors may write in chunks).
@@ -344,6 +349,29 @@ fn str_arg(args: &Value, i: usize) -> Result<&str, String> {
 
 fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD.decode(s).map_err(|e| e.to_string())
+}
+
+/// A skin file's current bytes: the staged (unsaved) version if there is one,
+/// else the blob from lazer's store.
+fn skin_file_bytes(db: &std::path::Path, hash: &str, staged: Option<&str>) -> Result<Vec<u8>, String> {
+    if let Some(b64) = staged {
+        return b64_decode(b64);
+    }
+    let src = blob_path(db, hash).ok_or("bad hash")?;
+    fs::read(&src).map_err(|e| format!("Reading {}: {e}", src.display()))
+}
+
+/// "taiko/hit0.png" → "hit0.png", without characters Windows' save dialog rejects.
+fn download_name(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    base.chars().map(|c| if c.is_control() || r#":*?"<>|"#.contains(c) { '_' } else { c }).collect()
+}
+
+#[test]
+fn download_names() {
+    assert_eq!(download_name("cursortrail.png"), "cursortrail.png");
+    assert_eq!(download_name("taiko/a\\hit0@2x.png"), "hit0@2x.png");
+    assert_eq!(download_name("a?b:c.wav"), "a_b_c.wav");
 }
 
 fn edit_dir() -> std::path::PathBuf {
