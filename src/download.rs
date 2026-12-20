@@ -30,7 +30,7 @@ pub fn downloads_dir() -> PathBuf {
     crate::config_dir().join("downloads")
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     #[allow(deprecated)] // ring has no post-quantum key exchange yet; fine for downloading maps
     let _ = rustls::crypto::ring::default_provider().install_default();
     ureq::Agent::config_builder()

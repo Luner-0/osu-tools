@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod collections;
+mod collector;
 mod download;
 mod gui;
 mod realm;
@@ -258,6 +259,7 @@ const USAGE: &str = "osu-tools — run without arguments for the GUI. Commands:
   collections                             list beatmap collections
   collections export [file]               write them as an osu!stable collection.db (default collection.db)
   collections import <file> [--dry-run]   merge a collection.db into lazer (same name = add to it)
+  collections import <link> [--dry-run]   same, from an osu!Collector link (osucollector.com/collections/…)
   (--db <path> to target a different client.realm or osu! folder)";
 
 fn cli(argv: Vec<String>) -> Result<(), String> {
@@ -388,9 +390,15 @@ fn collections_cli(pos: &[String], db_path: &Path, dry: bool) -> Result<(), Stri
             println!("Exported {} collections to {file}", cols.len());
         }
         Some("import") => {
-            let file = pos.get(1).ok_or("Usage: collections import <collection.db> [--dry-run]")?;
-            let bytes = fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            let changes = merge_import(&cols, collections::read_collection_db(&bytes)?);
+            let file = pos.get(1).ok_or("Usage: collections import <collection.db or osu!Collector link> [--dry-run]")?;
+            let imported = match collector::parse_link(file) {
+                Some(id) => {
+                    let name = collector::info(id)?["name"].as_str().unwrap_or_default().to_string();
+                    vec![(name, collector::hashes(id)?)]
+                }
+                None => collections::read_collection_db(&fs::read(file).map_err(|e| format!("{file}: {e}"))?)?,
+            };
+            let changes = merge_import(&cols, imported);
             for c in &changes {
                 if let Change::Upsert { id, name, hashes } = c {
                     let old = cols.iter().find(|c| &c.id == id).map_or(0, |c| c.hashes.len());
@@ -430,11 +438,8 @@ fn merge_import(existing: &[collections::Collection], imported: Vec<(String, Vec
             }
         };
         let list = &mut out[slot].2;
-        for h in hashes {
-            if !list.iter().any(|x| x.eq_ignore_ascii_case(&h)) {
-                list.push(h);
-            }
-        }
+        let mut have: std::collections::HashSet<String> = list.iter().map(|h| h.to_ascii_lowercase()).collect();
+        list.extend(hashes.into_iter().filter(|h| have.insert(h.to_ascii_lowercase())));
     }
     out.into_iter()
         .filter(|(id, _, hashes)| existing.iter().find(|c| &c.id == id).map_or(true, |c| c.hashes.len() != hashes.len()))

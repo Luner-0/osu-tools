@@ -180,6 +180,7 @@
       const file = list.length === 1 ? `${list[0].name.replace(/[\\/:*?"<>|]/g, "_")}.db` : "collection.db";
       const path = await call("exportCollectionDb", list.map((c) => ({ name: c.name, hashes: c.hashes })), file);
       if (path) setStatus(`Exported ${plural(list.length, "collection")} to ${path}`, "ok");
+      return path;
     } catch (e) { setStatus(errMsg(e), "error"); }
   }
 
@@ -235,7 +236,7 @@
 
   function openImport(items, target = null) {
     if (!loaded) return setStatus("Collections aren't loaded yet.", "error");
-    if (!items.length) return setStatus("That file has no collections in it.", "error");
+    if (!items.length) return setStatus("There are no collections in it.", "error");
     impItems = items.map((it) => ({ file: it.file, name: it.name || "(no name)", hashes: uniq(it.hashes), target: target || defaultTarget(it.name || "") }));
     const all = $("imp-all");
     all.innerHTML = "";
@@ -342,6 +343,200 @@
     if (!added) return setStatus("Nothing new to import.", "ok");
     const names = next.filter((c) => touched.has(c.id)).map((c) => `"${c.name}"`);
     commit(next, `Imported ${plural(added, "map")} into ${names.length > 2 ? plural(names.length, "collection") : names.join(" and ")}`, [...touched]);
+    if (oc.open) ocStatus(`Added ${plural(added, "map")}. Close this window and press Save to write them to osu!`, "ok"); // it covers the status bar
+  });
+
+  // ---- browsing osu!Collector (collector.rs) ----
+
+  const oc = $("oc"), ocList = $("oc-list"), ocMaps = $("oc-maps"), ocQuery = $("oc-query");
+  const OC_PREVIEW = 20000; // above this, map details get too big to show
+  let ocItems = [], ocNext = null, ocSel = new Set(), ocCur = null;
+  let ocSeq = 0, ocPrevSeq = 0, ocTimer = null, ocPrevTimer = null, ocBusy = false;
+  const ocCache = new Map(); // id → [beatmap…], so going back doesn't ask the site again
+
+  function ocStatus(msg, cls) { $("oc-status").textContent = msg; $("oc-status").className = cls || ""; }
+
+  function openBrowse() {
+    if (busy || renaming) return;
+    oc.showModal();
+    ocQuery.focus();
+    if (!ocItems.length) ocLoad();
+  }
+
+  // First page of the chosen list / search, or (more) the next page.
+  async function ocLoad(more = false) {
+    const seq = ++ocSeq;
+    const cursor = more ? ocNext : null;
+    if (!more) { ocItems = []; ocNext = null; ocSel = new Set(); ocShow(null); ocRender("Loading…"); }
+    else $("oc-more").disabled = true;
+    ocStatus("Asking osu!Collector…");
+    try {
+      const res = await call("collector.list", $("oc-kind").value, ocQuery.value, cursor);
+      if (seq !== ocSeq) return;
+      const have = new Set(ocItems.map((c) => c.id));
+      ocItems = [...ocItems, ...res.collections.filter((c) => !have.has(c.id))];
+      ocNext = res.next;
+      ocRender("No collections found.");
+      ocStatus(ocItems.length ? "Click a collection to see its maps · Ctrl+click picks several" : "");
+      if (!more && ocItems.length === 1) ocPick(ocItems[0].id);
+    } catch (e) {
+      if (seq !== ocSeq) return;
+      ocRender("");
+      ocStatus(errMsg(e), "error");
+    }
+  }
+
+  function ocRender(emptyText) {
+    ocList.innerHTML = "";
+    if (!ocItems.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = emptyText;
+      ocList.append(empty);
+      return;
+    }
+    for (const c of ocItems) {
+      const row = document.createElement("div");
+      row.className = "oc-item" + (ocSel.has(c.id) ? " selected" : "");
+      row.dataset.id = c.id;
+      const name = document.createElement("div");
+      name.textContent = name.title = c.name || "(no name)";
+      const small = document.createElement("small");
+      small.textContent = `${plural(c.maps, "map")} · ♥ ${c.favs} · ${c.by}`;
+      row.append(name, small);
+      row.addEventListener("mousedown", (e) => { if (e.button === 0) ocPick(c.id, e.ctrlKey || e.metaKey); });
+      ocList.append(row);
+    }
+    if (ocNext !== null) {
+      const btn = document.createElement("button");
+      btn.id = "oc-more";
+      btn.className = "btn";
+      btn.textContent = "Load more";
+      btn.addEventListener("click", () => ocLoad(true));
+      ocList.append(btn);
+    }
+  }
+
+  function ocPick(id, toggle = false) {
+    if (toggle && ocSel.has(id)) ocSel.delete(id);
+    else if (toggle) ocSel.add(id);
+    else ocSel = new Set([id]);
+    for (const row of ocList.children) if (row.dataset.id) row.classList.toggle("selected", ocSel.has(+row.dataset.id));
+    ocShow(ocItems.find((c) => c.id === (ocSel.has(id) ? id : [...ocSel].pop())) || null);
+  }
+
+  function ocButtons() {
+    const n = ocSel.size;
+    $("oc-page").disabled = n !== 1;
+    $("oc-save").disabled = $("oc-add").disabled = !n || ocBusy;
+    $("oc-add").textContent = n > 1 ? `Add ${n} to my collections…` : "Add to my collections…";
+  }
+
+  function ocMessage(text) {
+    virtual(ocMaps, [], () => null);
+    const div = document.createElement("div");
+    div.className = "empty";
+    div.textContent = text;
+    ocMaps.append(div);
+  }
+
+  function ocSub(c, maps, extra = "") {
+    $("oc-sub").textContent = c ? `by ${c.by} · ${plural(maps, "map")}${extra}` + (c.updated ? ` · updated ${new Date(c.updated * 1000).toLocaleDateString()}` : "") : "";
+  }
+
+  // Right side: the collection and its maps.
+  function ocShow(c) {
+    ocButtons();
+    if (c && c === ocCur) return;
+    ocCur = c;
+    const seq = ++ocPrevSeq;
+    clearTimeout(ocPrevTimer);
+    $("oc-title").textContent = $("oc-title").title = c ? c.name || "(no name)" : "";
+    ocSub(c, c ? c.maps : 0);
+    $("oc-desc").textContent = c ? c.desc : "";
+    ocMaps.scrollTop = 0;
+    if (!c) return ocMessage("Pick a collection to see its maps.");
+    if (ocCache.has(c.id)) return ocDraw(c, ocCache.get(c.id));
+    if (c.maps > OC_PREVIEW) return ocMessage("This collection is too big to show its maps here. You can still add or save it.");
+    ocMessage("Loading maps…");
+    // Wait a moment, so arrowing through the list doesn't request every collection.
+    ocPrevTimer = setTimeout(async () => {
+      try {
+        const maps = await call("collector.maps", c.id);
+        const key = (b) => `${b.artist}\u0000${b.title}`.toLowerCase();
+        const keys = new Map(maps.map((b) => [b, key(b)]));
+        const { compare } = new Intl.Collator();
+        maps.sort((a, b) => compare(keys.get(a), keys.get(b)) || a.stars - b.stars);
+        ocCache.set(c.id, maps);
+        if (seq === ocPrevSeq) ocDraw(c, maps);
+      } catch (e) {
+        if (seq === ocPrevSeq) ocMessage(errMsg(e));
+      }
+    }, 300);
+  }
+
+  async function ocDraw(c, maps) {
+    const none = new Set();
+    ocSub(c, maps.length); // the count in the site's list can be out of date
+    virtual(ocMaps, maps.map((b) => ({ h: b.md5, b })), (r) => mapRow(r, none));
+    if (!loaded) return;
+    try { await lookup(maps.map((b) => b.md5)); } catch { return; } // osu! is running
+    if (ocCur !== c) return;
+    ocSub(c, maps.length, ` (${maps.filter((b) => info.get(b.md5)).length} installed)`);
+  }
+
+  // Downloads the picked collections → [{file, name, hashes}], as from a collection.db.
+  async function ocFetch() {
+    const picked = ocItems.filter((c) => ocSel.has(c.id));
+    const items = [];
+    ocBusy = true;
+    ocButtons();
+    try {
+      for (const c of picked) {
+        ocStatus(`Downloading "${c.name}"…` + (c.maps > OC_PREVIEW ? " (very big: the site needs a moment)" : ""));
+        items.push({ file: `osu!Collector, by ${c.by}`, name: c.name, hashes: await call("collector.hashes", c.id) });
+      }
+      ocStatus("");
+      return items;
+    } catch (e) {
+      ocStatus(errMsg(e), "error");
+      return null;
+    } finally {
+      ocBusy = false;
+      ocButtons();
+    }
+  }
+
+  async function ocAdd() {
+    if (!loaded) return ocStatus("Your collections aren't loaded. Close osu!, then press the reload button at the top.", "error");
+    const items = await ocFetch();
+    if (items && oc.open) openImport(items);
+  }
+
+  async function ocSave() {
+    const items = await ocFetch();
+    if (items && (await exportDb(items)) !== null) ocStatus($("status").textContent, $("status").className);
+  }
+
+  $("c-browse").addEventListener("click", openBrowse);
+  $("oc-close").addEventListener("click", () => oc.close());
+  $("oc-add").addEventListener("click", ocAdd);
+  $("oc-save").addEventListener("click", ocSave);
+  $("oc-page").addEventListener("click", () => call("openCollectorPage", [...ocSel][0]).catch((e) => ocStatus(errMsg(e), "error")));
+  $("oc-kind").addEventListener("change", () => { clearTimeout(ocTimer); ocQuery.value = ""; ocLoad(); });
+  ocQuery.addEventListener("input", () => { clearTimeout(ocTimer); ocTimer = setTimeout(ocLoad, 500); });
+  ocQuery.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { clearTimeout(ocTimer); ocLoad(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); ocList.focus(); }
+  });
+  ocList.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    if (!ocItems.length) return;
+    const i = ocItems.findIndex((c) => c === ocCur) + (e.key === "ArrowDown" ? 1 : -1);
+    const c = ocItems[Math.max(0, Math.min(ocItems.length - 1, i))];
+    ocPick(c.id);
+    ocList.querySelector(`[data-id="${c.id}"]`).scrollIntoView({ block: "nearest" });
   });
 
   // Drop collection.db files on a collection (preset target) or on the list.
@@ -655,8 +850,8 @@
       el.append(row);
     }
   }
-  for (const el of [mapsEl, $("am-list")]) el.addEventListener("scroll", () => drawVirtual(el));
-  addEventListener("resize", () => { if (isColl()) { drawVirtual(mapsEl); drawVirtual($("am-list")); } });
+  for (const el of [mapsEl, $("am-list"), $("oc-maps")]) el.addEventListener("scroll", () => drawVirtual(el));
+  addEventListener("resize", () => { if (isColl()) { drawVirtual(mapsEl); drawVirtual($("am-list")); if (oc.open && ocMaps._rows?.length) drawVirtual(ocMaps); } });
 
   let shownMaps = [];
   function renderMaps() {
@@ -864,7 +1059,7 @@
   for (const id of ["c-filter", "m-filter"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; e.target.dispatchEvent(new Event("input")); } });
 
   document.addEventListener("keydown", (e) => {
-    if (!isColl() || renaming || busy || am.open || imp.open) return;
+    if (!isColl() || renaming || busy || am.open || imp.open || oc.open) return;
     const k = e.key.toLowerCase();
     const inInput = document.activeElement.tagName === "INPUT";
     const inMaps = document.activeElement === mapsEl;
@@ -873,6 +1068,7 @@
     else if (e.ctrlKey && !inInput && k === "z") { e.preventDefault(); undo(); }
     else if (e.ctrlKey && k === "n") { e.preventDefault(); $("c-new").click(); }
     else if (e.ctrlKey && k === "f") { e.preventDefault(); openAdd(); }
+    else if (e.ctrlKey && k === "b") { e.preventDefault(); openBrowse(); }
     else if (inInput) return;
     else if (e.ctrlKey && k === "a" && inMaps) { e.preventDefault(); mapSel = new Set(shownMaps.map((r) => r.h)); renderMaps(); }
     else if (e.key === "F2") { e.preventDefault(); startRename(current()); }

@@ -89,8 +89,15 @@ press **Save** (**Ctrl+S**), with a single backup, and **Undo** / **Redo** work.
   downloads each set once. Maps that were updated or deleted since they went
   into the collection can't be found by their old hash. If osu! isn't
   installed in the usual place, Import opens the downloads folder and you drag
-  the `.osz` files into osu!. This is the only feature that uses the internet; it sends
-  the map hashes and set IDs to the mirror, nothing else.
+  the `.osz` files into osu!. It sends the map hashes and set IDs to the
+  mirror, nothing else.
+- **Browse osu!Collector:** the globe button (**Ctrl+B**) lists the public
+  collections on [osu!Collector](https://osucollector.com): the most popular
+  ones, the newest, or whatever you search for. You can also paste a link to a
+  collection. Click one to see its maps and how many you have; **Ctrl+click**
+  picks several. *Add to my collections…* lets you choose where each one goes,
+  like an import; *Save as .db…* saves a `collection.db` file instead. No
+  account needed. Maps you don't have can then be downloaded as above.
 - **Import** (⤓) loads one or more `collection.db` files (from osu!stable,
   CollectionManager, friends…) into the collections you already have in
   lazer. For every collection in the files you pick where it goes: one of your
@@ -160,6 +167,7 @@ osu-tools collections                          # list them, with missing-map cou
 osu-tools collections export [collection.db]   # all collections as an osu!stable collection.db
 osu-tools collections import collection.db --dry-run
 osu-tools collections import collection.db     # merge by name into lazer (backup first)
+osu-tools collections import https://osucollector.com/collections/44   # the same, from osu!Collector
 ```
 
 ### Bulk rename with a regex
@@ -193,6 +201,8 @@ Windows exe and the Linux binary and attaches them to the release.
 
 ## Safety
 
+- The app only goes online when you download maps (catboy.best / osu.direct) or
+  browse osu!Collector. It isn't affiliated with any of them.
 - Built-in skins (Argon, Triangles, Classic, …) are never touched.
 - Collections only change the `BeatmapCollection` table; beatmaps themselves
   are only read, never changed.

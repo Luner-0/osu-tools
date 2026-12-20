@@ -329,6 +329,10 @@ fn handle(cmd: &str, args: &Value, window: &Window) -> Result<Value, String> {
         "downloadQueue" => Ok(json!(crate::download::queued())),
         // Hands all waiting downloads to osu! (starts it if it isn't open) → how many.
         "importDownloads" => crate::download::import_queued().map(|n| json!(n)),
+        "openCollectorPage" => {
+            open_url(&crate::collector::page_url(args[0].as_i64().ok_or("bad collection id")?))?;
+            Ok(Value::Null)
+        }
         // Beatmap pages only, never arbitrary URLs.
         "openBeatmapPage" => {
             let (set, map) = (args[0].as_i64().unwrap_or(0), args[1].as_i64().unwrap_or(0));
@@ -341,6 +345,30 @@ fn handle(cmd: &str, args: &Value, window: &Window) -> Result<Value, String> {
         }
         _ => Err(format!("unknown command {cmd}")),
     }
+}
+
+/// osu!Collector requests. They wait on the network, so they run on their own
+/// thread instead of in `handle`, which would freeze the window.
+fn handle_collector(cmd: &str, args: &Value) -> Result<Value, String> {
+    use crate::collector;
+    let id = || args[0].as_i64().ok_or("bad collection id");
+    match cmd {
+        // args: kind, search text or link, cursor or null → {collections, next}
+        "collector.list" => collector::list(str_arg(args, 0)?, str_arg(args, 1)?, args[2].as_i64()),
+        // args: id → [beatmap…] with names
+        "collector.maps" => collector::maps(id()?),
+        // args: id → [md5…] from the site's collection.db
+        "collector.hashes" => collector::hashes(id()?).map(|h| json!(h)),
+        _ => Err(format!("unknown command {cmd}")),
+    }
+}
+
+fn reply_script(id: &Value, result: Result<Value, String>) -> String {
+    let (ok, val) = match result {
+        Ok(v) => (true, v),
+        Err(e) => (false, json!(e)),
+    };
+    format!("__reply({id},{ok},{val})")
 }
 
 fn str_arg(args: &Value, i: usize) -> Result<&str, String> {
@@ -489,11 +517,17 @@ pub fn run() {
                     *flow = ControlFlow::Exit;
                     return;
                 }
-                let (ok, val) = match handle(cmd, &req["args"], &window) {
-                    Ok(v) => (true, v),
-                    Err(e) => (false, json!(e)),
-                };
-                let _ = webview.evaluate_script(&format!("__reply({},{ok},{val})", req["id"]));
+                if cmd.starts_with("collector.") {
+                    if let Some(proxy) = PROXY.with(|p| p.borrow().clone()) {
+                        std::thread::spawn(move || {
+                            let result = handle_collector(req["cmd"].as_str().unwrap_or_default(), &req["args"]);
+                            let _ = proxy.send_event(UserEvent::Eval(reply_script(&req["id"], result)));
+                        });
+                    }
+                    return;
+                }
+                let result = handle(cmd, &req["args"], &window);
+                let _ = webview.evaluate_script(&reply_script(&req["id"], result));
             }
             _ => {}
         }
