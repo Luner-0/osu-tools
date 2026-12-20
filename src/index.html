@@ -405,6 +405,32 @@
       border: 1px solid var(--border-strong); border-radius: 7px; outline: none;
     }
     #imp select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+    /* ---- osu!Collector browser ---- */
+    #oc {
+      margin: auto; width: min(1200px, calc(100vw - 48px)); height: calc(100vh - 48px); max-width: none; max-height: none;
+      color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px;
+      box-shadow: 0 24px 60px rgba(0,0,0,.4);
+    }
+    #oc[open] { display: flex; flex-direction: column; }
+    #oc::backdrop { background: rgba(0,0,0,.45); }
+    #oc select { width: 170px; height: 30px; padding: 0 8px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 7px; outline: none; }
+    #oc select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
+    #oc-query { flex: 1; min-width: 0; height: 30px; margin: 0; }
+    .oc-body { flex: 1; display: flex; min-height: 0; }
+    #oc-list { width: 320px; flex-shrink: 0; overflow-y: auto; outline: none; padding: 6px 0; border-right: 1px solid var(--border); }
+    .oc-item { margin: 0 6px; padding: 6px 10px 7px 12px; border-radius: 6px; cursor: default; }
+    .oc-item:hover { background: var(--hover); }
+    .oc-item.selected { background: var(--sel); }
+    #oc-list:focus .oc-item.selected { box-shadow: inset 2px 0 0 var(--accent); }
+    .oc-item div, .oc-item small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .oc-item small { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+    #oc-more { display: block; margin: 8px auto; }
+    #oc-desc { flex-shrink: 0; max-height: 92px; overflow-y: auto; padding: 8px 18px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+    #oc-desc:empty { display: none; }
+    .oc-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; }
+    #oc-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    #oc-status.error { color: var(--danger); }
+    #oc-status.ok { color: var(--ok); }
     #coll-list.file-drop { box-shadow: inset 0 0 0 2px var(--accent); }
     kbd { font: 11px ui-monospace, Consolas, monospace; padding: 1px 4px; border: 1px solid var(--border-strong); border-radius: 4px; }
   </style>
@@ -451,6 +477,7 @@
       <div class="side-head">
         <h2>Collections</h2>
         <button id="c-import" class="btn icon" title="Import collection.db files into your collections (or drop them here)"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg></button>
+        <button id="c-browse" class="btn icon" title="Browse collections on osu!Collector (Ctrl+B)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/></svg></button>
         <button id="c-dl-all" class="btn icon" title="Download missing maps from all collections"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.75 3.75 0 0 1 17.5 18"/><path d="M12 11v9m-3-3 3 3 3-3"/></svg></button>
         <button id="c-export" class="btn icon" title="Export the selected collections (or all) as a collection.db"><svg viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg></button>
         <button id="c-new" class="btn icon" title="New collection (Ctrl+N)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -485,12 +512,38 @@
   <div id="m-menu" class="menu" hidden>
     <div data-act="page">Open on osu! website</div><div data-act="copy">Copy "Artist - Title [Diff]"</div><div data-act="download">Download</div><hr /><div data-act="remove">Remove from collection</div>
   </div>
+  <dialog id="oc">
+    <div class="sp-head">
+      <h2>osu!Collector</h2>
+      <select id="oc-kind" title="Which collections to list">
+        <option value="alltime">Popular: all time</option><option value="year">Popular: this year</option><option value="month">Popular: this month</option>
+        <option value="week">Popular: this week</option><option value="today">Popular: today</option><option value="recent">Newest uploads</option>
+      </select>
+      <input id="oc-query" class="mini-filter" placeholder="Search all collections, or paste an osucollector.com link" spellcheck="false" />
+      <button id="oc-close" class="btn icon" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="oc-body">
+      <div id="oc-list" tabindex="0"></div>
+      <div class="pane maps">
+        <div class="pane-head"><h2 id="oc-title" style="max-width:none;flex-shrink:1"></h2><span id="oc-sub" class="sub" style="flex-shrink:0"></span></div>
+        <div id="oc-desc"></div>
+        <div class="cols"><span class="c-title">Beatmap</span><span class="c-mapper">Mapper</span><span class="c-stars">Stars</span><span class="c-mode">Mode</span><span class="c-status">Status</span></div>
+        <div id="oc-maps" class="vlist" tabindex="0"></div>
+      </div>
+    </div>
+    <div class="sp-foot oc-foot">
+      <span id="oc-status"></span>
+      <button id="oc-page" class="btn" title="Open this collection on osucollector.com" disabled>Open website</button>
+      <button id="oc-save" class="btn" title="Save as a collection.db file, without adding it to osu!" disabled>Save as .db…</button>
+      <button id="oc-add" class="btn primary" title="Choose which of your collections it goes into" disabled>Add to my collections…</button>
+    </div>
+  </dialog>
   <dialog id="imp">
     <div class="sp-head">
-      <h2>Import collection.db</h2>
+      <h2>Import collections</h2>
       <div class="spacer"></div>
       <label class="chk">Set all to <select id="imp-all"></select></label>
-      <p>Choose which of your osu!lazer collections each collection from the file goes into. Maps already in the target are skipped.</p>
+      <p>Choose which of your osu!lazer collections each collection goes into. Maps already in the target are skipped.</p>
     </div>
     <div id="imp-rows"></div>
     <div class="sp-foot" style="display:flex;align-items:center;gap:8px;padding:10px 16px">
